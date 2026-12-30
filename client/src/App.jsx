@@ -1,7 +1,7 @@
 
 import { useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
-import { API_URL } from './api.js';
+import { API_URL, readApiResponse } from './api.js';
 import { normalizeMobile } from './mobile.js';
 import {
   ArrowUpRight,
@@ -91,7 +91,7 @@ function RegistrationPage() {
         signal: controller.signal
       });
 
-      const data = await response.json();
+      const data = await readApiResponse(response);
 
       if (!response.ok) {
         throw new Error(data.message || 'Registration could not be completed.');
