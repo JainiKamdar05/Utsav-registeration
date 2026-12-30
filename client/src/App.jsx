@@ -1,6 +1,7 @@
 
 import { useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
+import EncoderPage from './EncoderPage.jsx';
 import { API_URL, formatFetchError, readApiResponse } from './api.js';
 import { normalizeMobile } from './mobile.js';
 import {
@@ -368,6 +369,10 @@ export default function App() {
 
   if (pathname === '/admin') {
     return <AdminPanel />;
+  }
+
+  if (pathname === '/encoder') {
+    return <EncoderPage />;
   }
 
   if (pathname === '/qr') {

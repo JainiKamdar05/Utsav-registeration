@@ -6,7 +6,6 @@ import {
   adminLogout,
   adminMe,
   getDashboardStats,
-  markAttendance,
   listAttendance,
   listRegistrations,
   updateRegistration,
@@ -26,7 +25,6 @@ router.post('/logout', adminLogout);
 router.get('/me', requireAdmin, adminMe);
 router.get('/stats', requireAdmin, getDashboardStats);
 router.get('/attendance', requireAdmin, listAttendance);
-router.post('/attendance', requireAdmin, markAttendance);
 router.get('/registrations/export.csv', requireAdmin, exportRegistrations);
 router.get('/registrations', requireAdmin, listRegistrations);
 

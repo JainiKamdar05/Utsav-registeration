@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import { networkInterfaces } from 'node:os';
 
 import registrationRoutes from './routes/registrationRoutes.js';
+import attendanceRoutes from './routes/attendanceRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 
 const app = express();
@@ -82,6 +83,16 @@ app.use('/api/registrations', rateLimit({
   legacyHeaders: false,
   message: {
     message: 'Too many requests. Please wait a little and try again.'
+  }
+}));
+
+app.use('/api/attendance', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 200,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    message: 'Too many check-in requests. Please wait a moment and try again.'
   }
 }));
 
@@ -171,6 +182,7 @@ app.get('/api/public/registration-qr', async (req, res, next) => {
 });
 
 app.use('/api/registrations', registrationRoutes);
+app.use('/api/attendance', attendanceRoutes);
 app.use('/api/admin', adminRoutes);
 
 app.use((_req, res) => {

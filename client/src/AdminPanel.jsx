@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
-  Camera,
-  CameraOff,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -10,7 +8,6 @@ import {
   LoaderCircle,
   LogOut,
   RefreshCw,
-  ScanLine,
   Search,
   ShieldCheck,
   Users,
@@ -148,11 +145,6 @@ export default function AdminPanel() {
   const [attendanceSearch, setAttendanceSearch] = useState('');
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [activeView, setActiveView] = useState('registrations');
-  const [markingAttendance, setMarkingAttendance] = useState(false);
-  const [registrationIdInput, setRegistrationIdInput] = useState('');
-  const [scanInput, setScanInput] = useState('');
-  const [scannerActive, setScannerActive] = useState(false);
-  const [cameraError, setCameraError] = useState('');
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -165,9 +157,6 @@ export default function AdminPanel() {
   const [editDetails, setEditDetails] = useState(EMPTY_DETAILS);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
-  const videoRef = useRef(null);
-  const scannerControlsRef = useRef(null);
-  const scanLockRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -269,18 +258,6 @@ export default function AdminPanel() {
     return () => { active = false; };
   }, [admin, activeView, attendancePage, attendanceSearch, refreshKey]);
 
-  useEffect(() => () => {
-    scannerControlsRef.current?.stop();
-  }, []);
-
-  useEffect(() => {
-    if (activeView !== 'encoder' && scannerControlsRef.current) {
-      scannerControlsRef.current.stop();
-      scannerControlsRef.current = null;
-      setScannerActive(false);
-    }
-  }, [activeView]);
-
   async function login(credentials) {
     await adminRequest('/login', {
       method: 'POST',
@@ -359,93 +336,6 @@ export default function AdminPanel() {
     event.preventDefault();
     setAttendancePage(1);
     setAttendanceSearch(attendanceSearchInput.trim());
-  }
-
-  async function submitAttendance(attendeePass) {
-    if (markingAttendance) return;
-    setMarkingAttendance(true);
-
-    try {
-      const data = await adminRequest('/attendance', {
-        method: 'POST',
-        body: JSON.stringify(attendeePass)
-      });
-      setNotice({
-        type: 'success',
-        message: `${data.attendance.registration.fullName} checked in successfully.`
-      });
-      if (attendeePass.registrationId) {
-        setRegistrationIdInput('');
-      } else {
-        setScanInput('');
-      }
-      setRefreshKey(value => value + 1);
-    } catch (error) {
-      setNotice({
-        type: error.status === 409 ? 'warning' : 'error',
-        message: error.message
-      });
-    } finally {
-      setMarkingAttendance(false);
-    }
-  }
-
-  async function startScanner() {
-    const videoElement = videoRef.current;
-    if (!videoElement || scannerActive) return;
-    setCameraError('');
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera access on a phone requires an HTTPS page. Open the secure site URL, or use the registration ID or a connected QR scanner below.');
-      return;
-    }
-    setScannerActive(true);
-
-    try {
-      const { BrowserQRCodeReader } = await import('@zxing/browser');
-      if (!videoElement.isConnected) {
-        setScannerActive(false);
-        return;
-      }
-      const reader = new BrowserQRCodeReader();
-      const controls = await reader.decodeFromVideoDevice(
-        undefined,
-        videoElement,
-        (result, _error, activeControls) => {
-          if (!result || scanLockRef.current) return;
-          scanLockRef.current = true;
-          activeControls.stop();
-          scannerControlsRef.current = null;
-          setScannerActive(false);
-          submitAttendance({ qrData: result.getText() }).finally(() => {
-            scanLockRef.current = false;
-          });
-        }
-      );
-      if (!videoElement.isConnected) {
-        controls.stop();
-        setScannerActive(false);
-        return;
-      }
-      scannerControlsRef.current = controls;
-    } catch (error) {
-      setScannerActive(false);
-      const messages = {
-        NotAllowedError: 'Camera permission is blocked. Allow camera access for this site in your browser settings, then try again.',
-        NotFoundError: 'No camera was found on this device.',
-        NotReadableError: 'The camera is in use by another app. Close it and try again.'
-      };
-      setCameraError(
-        messages[error.name] ||
-        error.message ||
-        'Camera could not be started. Check camera permissions and use HTTPS.'
-      );
-    }
-  }
-
-  function stopScanner() {
-    scannerControlsRef.current?.stop();
-    scannerControlsRef.current = null;
-    setScannerActive(false);
   }
 
   if (checkingSession) {
@@ -535,13 +425,6 @@ export default function AdminPanel() {
             onClick={() => setActiveView('attendance')}
           >
             <ClipboardCheck size={16} /> Attendance <span>{attendanceTotal}</span>
-          </button>
-          <button
-            type="button"
-            className={activeView === 'encoder' ? 'active' : ''}
-            onClick={() => setActiveView('encoder')}
-          >
-            <ScanLine size={16} /> Check-in encoder
           </button>
         </nav>
 
@@ -787,85 +670,6 @@ export default function AdminPanel() {
               </button>
             </div>
           </div>
-        </section>}
-
-        {activeView === 'encoder' && <section className="admin-encoder-panel">
-          <div className="admin-encoder-copy">
-            <span className="admin-eyebrow">ATTENDEE CHECK-IN</span>
-            <h2>Scan a UTSAV pass</h2>
-            <p>Scan a pass with your camera or enter the attendee’s registration ID. A pass can only be checked in once.</p>
-            <div className="admin-encoder-actions">
-              {!scannerActive ? (
-                <button className="admin-primary-button" type="button" onClick={startScanner} disabled={markingAttendance}>
-                  <Camera size={17} /> Open camera
-                </button>
-              ) : (
-                <button className="admin-secondary-button" type="button" onClick={stopScanner}>
-                  <CameraOff size={17} /> Stop camera
-                </button>
-              )}
-              {markingAttendance && <span className="admin-scan-progress"><LoaderCircle className="spin" size={17} /> Recording entry...</span>}
-            </div>
-            <p className="admin-camera-help">
-              {window.isSecureContext
-                ? 'Allow camera permission when your browser asks.'
-                : 'Phone camera access requires HTTPS. Use the secure site URL, or check in by registration ID below.'}
-            </p>
-            {cameraError && <div className="admin-alert error" role="alert">{cameraError}</div>}
-          </div>
-          <div className={`admin-camera-frame${scannerActive ? ' active' : ''}`}>
-            <video ref={videoRef} className="admin-camera-preview" autoPlay playsInline muted />
-            {!scannerActive && <div className="admin-camera-placeholder"><ScanLine size={38} /><span>Camera preview appears here</span></div>}
-            {scannerActive && <span className="admin-camera-hint">Point the camera at the attendee’s QR pass</span>}
-          </div>
-          <div className="admin-encoder-tools">
-            <form
-              className="admin-manual-scan"
-              onSubmit={event => {
-                event.preventDefault();
-                submitAttendance({ qrData: scanInput.trim() });
-              }}
-            >
-              <label htmlFor="scan-input">Use a connected QR scanner</label>
-              <div>
-                <input
-                  id="scan-input"
-                  value={scanInput}
-                  onChange={event => setScanInput(event.target.value)}
-                  placeholder="Scan or paste QR pass value"
-                  disabled={markingAttendance}
-                  required
-                />
-                <button className="admin-secondary-button" type="submit" disabled={markingAttendance || !scanInput.trim()}>
-                  <ScanLine size={16} /> Check in
-                </button>
-              </div>
-            </form>
-            <form
-              className="admin-manual-scan"
-              onSubmit={event => {
-                event.preventDefault();
-                submitAttendance({ registrationId: registrationIdInput.trim() });
-              }}
-            >
-              <label htmlFor="registration-id-input">Enter registration ID instead</label>
-              <div>
-                <input
-                  id="registration-id-input"
-                  value={registrationIdInput}
-                  onChange={event => setRegistrationIdInput(event.target.value)}
-                  placeholder="UTSAV-27-000001"
-                  autoCapitalize="characters"
-                  disabled={markingAttendance}
-                  required
-                />
-                <button className="admin-secondary-button" type="submit" disabled={markingAttendance || !registrationIdInput.trim()}>
-                  <ClipboardCheck size={16} /> Check in
-                </button>
-              </div>
-            </form>
-          </div>
-          <p className="admin-encoder-footnote">Every check-in records the attendee, entry time, and signed-in admin: <strong>{admin.username}</strong>.</p>
         </section>}
       </div>
 

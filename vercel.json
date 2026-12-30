@@ -22,6 +22,14 @@
       "destination": "/index.html"
     },
     {
+      "source": "/encoder",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/encoder/",
+      "destination": "/index.html"
+    },
+    {
       "source": "/qr",
       "destination": "/index.html"
     },
