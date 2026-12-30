@@ -322,6 +322,8 @@ function RegistrationPage() {
 
 
 function QrPage() {
+  const [qrLoadError, setQrLoadError] = useState(false);
+
   return (
     <main className="public-qr-page">
       <div className="public-qr-card">
@@ -331,16 +333,21 @@ function QrPage() {
         <p>Scan this QR code to register for UTSAV’27.</p>
 
         <div className="public-qr-frame">
-          <img
-            src={`${API_URL}/api/public/registration-qr?origin=${encodeURIComponent(window.location.origin)}`}
-            alt="UTSAV Registration QR Code"
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-              display: 'block'
-            }}
-          />
+          {qrLoadError ? (
+            <p role="alert">The registration QR code could not be loaded. Please refresh the page.</p>
+          ) : (
+            <img
+              src={`${API_URL}/api/public/registration-qr?origin=${encodeURIComponent(window.location.origin)}`}
+              alt="UTSAV Registration QR Code"
+              onError={() => setQrLoadError(true)}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                display: 'block'
+              }}
+            />
+          )}
         </div>
 
         <div className="qr-date">

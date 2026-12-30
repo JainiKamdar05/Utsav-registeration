@@ -128,15 +128,18 @@ app.get('/api/public/registration-qr', async (req, res, next) => {
         return res.status(400).json({ message: 'A valid registration origin is required.' });
       }
 
+      const requestHost = req.get('host')?.toLowerCase();
+      const isSameRequestHost = requestHost && requestedOrigin.host.toLowerCase() === requestHost;
+      const isAllowedOrigin = configuredClientOrigins.has(requestedOrigin.origin) || isSameRequestHost;
+
       if (
         !['http:', 'https:'].includes(requestedOrigin.protocol) ||
         requestedOrigin.username ||
         requestedOrigin.password ||
-        (
-          !configuredClientOrigins.has(requestedOrigin.origin) &&
+        (process.env.NODE_ENV === 'production' && requestedOrigin.protocol !== 'https:') ||
+        (!isAllowedOrigin &&
           (process.env.NODE_ENV === 'production' ||
-            !isLocalDevelopmentOrigin(requestedOrigin.origin))
-        )
+            !isLocalDevelopmentOrigin(requestedOrigin.origin)))
       ) {
         return res.status(400).json({ message: 'A valid registration origin is required.' });
       }
