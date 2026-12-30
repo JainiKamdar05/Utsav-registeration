@@ -9,7 +9,12 @@ export function configureCloudinary() {
 }
 
 export async function createQr(registrationId, token) {
-  const base = (process.env.PUBLIC_APP_URL || 'http://localhost:5000').replace(/\/$/, '');
+  const base = (
+    process.env.PUBLIC_APP_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL}`
+      : 'http://localhost:5000')
+  ).trim().replace(/\/+$/, '');
   const verificationUrl = `${base}/api/registrations/verify/${token}`;
   const buffer = await QRCode.toBuffer(verificationUrl, {
     type: 'png', width: 720, margin: 3, errorCorrectionLevel: 'H',

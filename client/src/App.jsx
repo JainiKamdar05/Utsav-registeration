@@ -1,7 +1,7 @@
 
 import { useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
-import { API_URL, readApiResponse } from './api.js';
+import { API_URL, formatFetchError, readApiResponse } from './api.js';
 import { normalizeMobile } from './mobile.js';
 import {
   ArrowUpRight,
@@ -109,7 +109,7 @@ function RegistrationPage() {
         type: 'error',
         message: controller.signal.aborted
           ? 'Registration is taking longer than expected. It may have been saved; please check your email before trying again.'
-          : error.message || 'Unable to connect. Please try again.'
+          : formatFetchError(error)
       });
     } finally {
       window.clearTimeout(timeoutId);
@@ -364,11 +364,13 @@ function QrPage() {
 }
 
 export default function App() {
-  if (window.location.pathname.replace(/\/+$/, '') === '/admin') {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+
+  if (pathname === '/admin') {
     return <AdminPanel />;
   }
 
-  if (window.location.pathname === '/qr') {
+  if (pathname === '/qr') {
     return <QrPage />;
   }
 

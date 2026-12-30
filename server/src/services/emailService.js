@@ -24,7 +24,7 @@ function getTransporter() {
       connectionTimeout: 8000,
       greetingTimeout: 8000,
       socketTimeout: 12000,
-      pool: true,
+      pool: !process.env.VERCEL,
       maxConnections: 3,
       maxMessages: 50
     });

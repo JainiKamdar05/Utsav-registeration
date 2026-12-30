@@ -16,7 +16,7 @@ import {
   Users,
   X
 } from 'lucide-react';
-import { API_URL, readApiResponse } from './api.js';
+import { API_URL, formatFetchError, readApiResponse } from './api.js';
 import { normalizeMobile } from './mobile.js';
 
 const PAGE_SIZE = 20;
@@ -29,14 +29,22 @@ const EMPTY_DETAILS = {
 };
 
 async function adminRequest(path, options = {}) {
-  const response = await fetch(`${API_URL}/api/admin${path}`, {
-    ...options,
-    credentials: 'include',
-    headers: {
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...options.headers
-    }
-  });
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/admin${path}`, {
+      ...options,
+      credentials: 'include',
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...options.headers
+      }
+    });
+  } catch (networkError) {
+    const error = new Error(formatFetchError(networkError));
+    error.status = 0;
+    error.data = null;
+    throw error;
+  }
   let data;
   try {
     data = await readApiResponse(response);
@@ -218,7 +226,12 @@ export default function AdminPanel() {
         }
       })
       .catch(error => {
-        if (active) setPageError(error.message);
+        if (!active) return;
+        if (error.status === 401) {
+          setAdmin(null);
+          return;
+        }
+        setPageError(error.message);
       });
     return () => { active = false; };
   }, [admin, refreshKey]);
@@ -240,7 +253,12 @@ export default function AdminPanel() {
         setAttendancePagination(data.pagination);
       })
       .catch(error => {
-        if (active) setPageError(error.message);
+        if (!active) return;
+        if (error.status === 401) {
+          setAdmin(null);
+          return;
+        }
+        setPageError(error.message);
       })
       .finally(() => {
         if (active) setAttendanceLoading(false);
@@ -299,7 +317,7 @@ export default function AdminPanel() {
 
     const mobile = normalizeMobile(editDetails.mobile, editDetails.countryCode);
     if (!mobile) {
-      setEditError('Please enter a valid 10-digit Indian mobile number.');
+      setEditError('Please enter a valid mobile number for the selected region.');
       return;
     }
 
@@ -395,7 +413,7 @@ export default function AdminPanel() {
           activeControls.stop();
           scannerControlsRef.current = null;
           setScannerActive(false);
-          submitAttendance(result.getText()).finally(() => {
+          submitAttendance({ qrData: result.getText() }).finally(() => {
             scanLockRef.current = false;
           });
         }

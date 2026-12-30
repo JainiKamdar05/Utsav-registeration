@@ -12,6 +12,7 @@ import adminRoutes from './routes/adminRoutes.js';
 const app = express();
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 app.use(helmet({
   contentSecurityPolicy: false,
@@ -26,7 +27,8 @@ app.use((req, res, next) => {
 const configuredClientOrigins = new Set([
   ...(process.env.CLIENT_URL || 'http://localhost:5173')
     .split(',')
-    .map(v => v.trim()),
+    .map(v => v.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
   ...[process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
     .filter(Boolean)
     .map(domain => `https://${domain}`)
@@ -178,6 +180,21 @@ app.use((_req, res) => {
 
 app.use((error, _req, res, _next) => {
   console.error('Request error:', error);
+
+  if (
+    error?.type === 'entity.parse.failed' ||
+    ((error?.status === 400 || error?.statusCode === 400) && /json/i.test(error?.message || ''))
+  ) {
+    return res.status(400).json({
+      message: 'Invalid JSON request body.'
+    });
+  }
+
+  if (error?.type === 'entity.too.large') {
+    return res.status(413).json({
+      message: 'Request payload is too large.'
+    });
+  }
 
   if (
     error?.name === 'MongooseServerSelectionError' ||

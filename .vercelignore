@@ -1,0 +1,23 @@
+# Exclude local environment files (Vercel injects env vars from Project Settings)
+.env
+.env.*
+client/.env
+client/.env.*
+server/.env
+server/.env.*
+!.env.example
+!client/.env.example
+!server/.env.example
+
+# Dependencies and build outputs
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+
+# VCS and metadata
+.git
+.vercel
+.github
+*.log
+.DS_Store

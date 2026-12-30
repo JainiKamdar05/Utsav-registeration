@@ -28,11 +28,16 @@ export function createAdminSession(username) {
   return `${payload}.${sign(payload)}`;
 }
 
+function cookieSameSite() {
+  if (process.env.NODE_ENV !== 'production') return 'lax';
+  return process.env.CROSS_ORIGIN_COOKIES === 'true' ? 'none' : 'lax';
+}
+
 export function adminCookieOptions() {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    sameSite: cookieSameSite(),
     path: '/api/admin',
     maxAge: SESSION_DURATION * 1000
   };
@@ -42,7 +47,7 @@ export function clearAdminCookie(res) {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    sameSite: cookieSameSite(),
     path: '/api/admin'
   });
 }

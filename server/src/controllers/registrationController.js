@@ -7,7 +7,10 @@ export async function createRegistration(req, res, next) {
   let registration;
   try {
     const { fullName, email, countryCode, mobile, organisation } = req.validatedBody;
-    const existing = await Registration.findOne({ $or: [{ email }, { countryCode, mobile }] }).lean();
+    const mobileFilters = countryCode === '+91'
+      ? [{ countryCode, mobile }, { countryCode: { $exists: false }, mobile }]
+      : [{ countryCode, mobile }];
+    const existing = await Registration.findOne({ $or: [{ email }, ...mobileFilters] }).lean();
     if (existing) {
       const field = existing.email === email ? 'email address' : 'mobile number';
       return res.status(409).json({ message: `This ${field} is already registered.`, code: 'DUPLICATE_REGISTRATION' });
@@ -15,12 +18,12 @@ export async function createRegistration(req, res, next) {
 
     const registrationId = await nextRegistrationId();
     const qrToken = createToken();
-    const requestKey = req.get('Idempotency-Key') || `${email}:${mobile}`;
+    const requestKey = req.get('Idempotency-Key') || `${email}:${countryCode}:${mobile}`;
     try {
       registration = await Registration.create({ registrationId, requestKey, fullName, email, countryCode, mobile, organisation, qrToken });
     } catch (error) {
       if (error?.code === 11000) {
-        const duplicate = await Registration.findOne({ $or: [{ email }, { mobile }, { requestKey }] }).lean();
+        const duplicate = await Registration.findOne({ $or: [{ email }, ...mobileFilters, { requestKey }] }).lean();
         if (duplicate) return res.status(409).json({ message: 'This registration has already been submitted. If you have registered, check your email.', code: 'DUPLICATE_REGISTRATION' });
       }
       throw error;

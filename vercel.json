@@ -3,6 +3,11 @@
   "installCommand": "npm install --prefix server && npm install --prefix client",
   "buildCommand": "npm run build --prefix client",
   "outputDirectory": "client/dist",
+  "functions": {
+    "api/[...path].js": {
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
@@ -13,7 +18,15 @@
       "destination": "/index.html"
     },
     {
+      "source": "/admin/",
+      "destination": "/index.html"
+    },
+    {
       "source": "/qr",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/qr/",
       "destination": "/index.html"
     }
   ]

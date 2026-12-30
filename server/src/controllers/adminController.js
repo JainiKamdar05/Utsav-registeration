@@ -285,7 +285,7 @@ export async function listRegistrations(req, res, next) {
 export async function updateRegistration(req, res, next) {
   try {
     const { registrationId } = req.params;
-    const { fullName, email, countryCode = '+91', mobile, organisation } = req.body;
+    const { fullName, email, countryCode = '+91', mobile, organisation = '' } = req.body || {};
 
     // Validate required fields
     if (
@@ -307,7 +307,7 @@ export async function updateRegistration(req, res, next) {
 
     if (!cleanName || !cleanEmail || !cleanMobile) {
       return res.status(400).json({
-        message: 'Name and email are required, and the mobile number must be a valid 10-digit Indian number.'
+        message: 'Name and email are required, and the mobile number must be valid for the selected region.'
       });
     }
 
@@ -381,7 +381,16 @@ export async function updateRegistration(req, res, next) {
       record.emailLastError = null;
     }
 
-    await record.save();
+    try {
+      await record.save();
+    } catch (saveError) {
+      if (saveError?.code === 11000) {
+        return res.status(409).json({
+          message: 'This email address or mobile number is already registered.'
+        });
+      }
+      throw saveError;
+    }
 
     let emailResult = null;
 
@@ -423,6 +432,7 @@ export async function updateRegistration(req, res, next) {
         registrationId: record.registrationId,
         fullName: record.fullName,
         email: record.email,
+        countryCode: record.countryCode,
         mobile: record.mobile,
         organisation: record.organisation,
         emailStatus: record.emailStatus,
@@ -556,6 +566,7 @@ export async function exportRegistrations(req, res, next) {
       'registrationId',
       'fullName',
       'email',
+      'countryCode',
       'mobile',
       'organisation',
       'qrStatus',
