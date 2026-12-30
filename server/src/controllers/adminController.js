@@ -1,6 +1,8 @@
 
 import crypto from 'node:crypto';
 import Registration from '../models/Registration.js';
+import Attendance from '../models/Attendance.js';
+import { normalizeMobile } from '../utils/mobile.js';
 import { createQr } from '../services/qrService.js';
 import { sendConfirmation } from '../services/emailService.js';
 import {
@@ -59,6 +61,7 @@ export async function getDashboardStats(req, res, next) {
       qrFailed,
       emailSent,
       emailFailed,
+      attendanceTotal,
       recent
     ] = await Promise.all([
       Registration.countDocuments(),
@@ -66,6 +69,7 @@ export async function getDashboardStats(req, res, next) {
       Registration.countDocuments({ qrStatus: 'failed' }),
       Registration.countDocuments({ emailStatus: 'sent' }),
       Registration.countDocuments({ emailStatus: 'failed' }),
+      Attendance.countDocuments(),
       Registration.find()
         .select('-qrToken -requestKey')
         .sort({ registeredAt: -1 })
@@ -79,9 +83,144 @@ export async function getDashboardStats(req, res, next) {
         qrGenerated,
         qrFailed,
         emailSent,
-        emailFailed
+        emailFailed,
+        attendanceTotal
       },
       recent
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+function qrTokenFromScan(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  const scannedValue = value.trim();
+  if (/^[a-f\d]{64}$/i.test(scannedValue)) return scannedValue;
+
+  let scannedUrl;
+  try {
+    scannedUrl = new URL(scannedValue);
+  } catch {
+    return null;
+  }
+
+  if (!['http:', 'https:'].includes(scannedUrl.protocol)) return null;
+  const match = scannedUrl.pathname.match(
+    /\/api\/registrations\/verify\/([a-f\d]{64})\/?$/i
+  );
+  return match ? match[1] : null;
+}
+
+export async function markAttendance(req, res, next) {
+  try {
+    const qrData = typeof req.body?.qrData === 'string' ? req.body.qrData.trim() : '';
+    const registrationId = typeof req.body?.registrationId === 'string'
+      ? req.body.registrationId.trim().toUpperCase()
+      : '';
+
+    if (Boolean(qrData) === Boolean(registrationId)) {
+      return res.status(400).json({
+        message: 'Provide either an attendee QR pass or a registration ID.'
+      });
+    }
+
+    let registration;
+    if (registrationId) {
+      if (!/^UTSAV-27-\d{6,}$/.test(registrationId)) {
+        return res.status(400).json({ message: 'Enter a valid UTSAV registration ID.' });
+      }
+      registration = await Registration.findOne({ registrationId })
+        .select('registrationId fullName email mobile organisation qrStatus');
+    } else {
+      const qrToken = qrTokenFromScan(qrData);
+      if (!qrToken) {
+        return res.status(400).json({ message: 'Scan a valid UTSAV attendee QR pass.' });
+      }
+      registration = await Registration.findOne({ qrToken })
+        .select('+qrToken registrationId fullName email mobile organisation qrStatus');
+    }
+
+    if (!registration) {
+      return res.status(404).json({ message: 'No registration was found for these attendee details.' });
+    }
+    if (qrData && registration.qrStatus !== 'generated') {
+      return res.status(404).json({ message: 'No valid registration was found for this QR pass.' });
+    }
+
+    let attendance;
+    try {
+      attendance = await Attendance.create({
+        registration: registration._id,
+        registrationId: registration.registrationId,
+        scannedBy: req.admin.username
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      const existing = await Attendance.findOne({
+        registration: registration._id
+      }).lean();
+      if (!existing) throw error;
+
+      return res.status(409).json({
+        message: `Attendance was already marked at ${existing.markedAt.toISOString()} by ${existing.scannedBy}.`,
+        attendance: existing
+      });
+    }
+
+    res.status(201).json({
+      message: 'Attendance marked successfully.',
+      attendance: {
+        ...attendance.toObject(),
+        registration: {
+          registrationId: registration.registrationId,
+          fullName: registration.fullName,
+          email: registration.email,
+          mobile: registration.mobile,
+          organisation: registration.organisation
+        }
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function listAttendance(req, res, next) {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const search = String(req.query.search || '').trim();
+    const filter = {};
+
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      const matchingRegistrations = await Registration.find({
+        $or: [
+          { fullName: regex },
+          { email: regex },
+          { mobile: regex },
+          { registrationId: regex },
+          { organisation: regex }
+        ]
+      }).select('_id').lean();
+      filter.registration = { $in: matchingRegistrations.map(record => record._id) };
+    }
+
+    const [attendance, total] = await Promise.all([
+      Attendance.find(filter)
+        .populate('registration', 'registrationId fullName email mobile organisation')
+        .sort({ markedAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Attendance.countDocuments(filter)
+    ]);
+
+    res.json({
+      attendance,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) }
     });
   } catch (error) {
     next(error);
@@ -146,13 +285,14 @@ export async function listRegistrations(req, res, next) {
 export async function updateRegistration(req, res, next) {
   try {
     const { registrationId } = req.params;
-    const { fullName, email, mobile, organisation } = req.body;
+    const { fullName, email, countryCode = '+91', mobile, organisation } = req.body;
 
     // Validate required fields
     if (
       typeof fullName !== 'string' ||
       typeof email !== 'string' ||
       typeof mobile !== 'string' ||
+      typeof countryCode !== 'string' ||
       typeof organisation !== 'string'
     ) {
       return res.status(400).json({
@@ -162,12 +302,12 @@ export async function updateRegistration(req, res, next) {
 
     const cleanName = fullName.trim();
     const cleanEmail = email.trim().toLowerCase();
-    const cleanMobile = mobile.trim();
+    const cleanMobile = normalizeMobile(mobile, countryCode);
     const cleanOrganisation = organisation.trim();
 
     if (!cleanName || !cleanEmail || !cleanMobile) {
       return res.status(400).json({
-        message: 'Name, email and mobile number are required.'
+        message: 'Name and email are required, and the mobile number must be a valid 10-digit Indian number.'
       });
     }
 
@@ -181,6 +321,12 @@ export async function updateRegistration(req, res, next) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({
         message: 'Please enter a valid email address.'
+      });
+    }
+
+    if (!['+91', '+1', '+44', '+971', '+65', '+61'].includes(countryCode)) {
+      return res.status(400).json({
+        message: 'Please select a valid region code.'
       });
     }
 
@@ -211,6 +357,7 @@ export async function updateRegistration(req, res, next) {
 
     // Check whether another registration already uses this mobile number
     const existingMobile = await Registration.findOne({
+      countryCode,
       mobile: cleanMobile,
       _id: { $ne: record._id }
     });
@@ -224,6 +371,7 @@ export async function updateRegistration(req, res, next) {
     // Update registration details
     record.fullName = cleanName;
     record.email = cleanEmail;
+    record.countryCode = countryCode;
     record.mobile = cleanMobile;
     record.organisation = cleanOrganisation;
 

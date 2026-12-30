@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
 import { API_URL } from './api.js';
+import { normalizeMobile } from './mobile.js';
 import {
   ArrowUpRight,
   CalendarDays,
@@ -11,6 +12,7 @@ import {
   MapPin,
   Music2,
   QrCode,
+  ShieldCheck,
   Sparkles,
   Ticket,
   Globe2,
@@ -20,9 +22,19 @@ import {
 const initialForm = {
   fullName: '',
   email: '',
+  countryCode: '+91',
   mobile: '',
   organisation: ''
 };
+
+const COUNTRY_CODES = [
+  { code: '+91', name: 'India' },
+  { code: '+1', name: 'US / Canada' },
+  { code: '+44', name: 'United Kingdom' },
+  { code: '+971', name: 'UAE' },
+  { code: '+65', name: 'Singapore' },
+  { code: '+61', name: 'Australia' }
+];
 
 function FestivalDecor() {
   return (
@@ -56,6 +68,15 @@ function RegistrationPage() {
     event.preventDefault();
     if (busy) return;
 
+    const mobile = normalizeMobile(form.mobile, form.countryCode);
+    if (!mobile) {
+      setStatus({
+        type: 'error',
+        message: 'Please enter a valid mobile number for the selected region.'
+      });
+      return;
+    }
+
     setBusy(true);
     setStatus({ type: '', message: '' });
     setTicket(null);
@@ -66,7 +87,7 @@ function RegistrationPage() {
       const response = await fetch(`${API_URL}/api/registrations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, mobile }),
         signal: controller.signal
       });
 
@@ -111,10 +132,16 @@ function RegistrationPage() {
           </span>
         </a>
 
-        <a href="/qr" className="header-qr-link">
-          <QrCode size={17} />
-          Registration QR
-        </a>
+        <div className="header-actions">
+          <a href="/qr" className="header-qr-link" aria-label="Open registration QR" title="Registration QR">
+            <QrCode size={17} />
+            Registration QR
+          </a>
+          <a href="/admin" className="header-admin-link" aria-label="Open admin panel" title="Admin panel">
+            <ShieldCheck size={17} />
+            Admin panel
+          </a>
+        </div>
       </header>
 
       <section className="registration-stage">
@@ -185,18 +212,34 @@ function RegistrationPage() {
                 />
               </div>
 
-              <div className="field-group">
-                <label htmlFor="mobile">Mobile number <span>*</span></label>
-                <input
-                  id="mobile"
-                  name="mobile"
-                  type="tel"
-                  placeholder="Enter your mobile number"
-                  value={form.mobile}
-                  onChange={update}
-                  disabled={busy}
-                  required
-                />
+                      <div className="field-group">
+                        <label htmlFor="countryCode">Region code <span>*</span></label>
+                        <div className="mobile-field-row">
+                          <select
+                            id="countryCode"
+                            name="countryCode"
+                            value={form.countryCode}
+                            onChange={update}
+                            disabled={busy}
+                            aria-label="Region code"
+                          >
+                            {COUNTRY_CODES.map(({ code, name }) => (
+                              <option key={code} value={code}>{code} {name}</option>
+                            ))}
+                          </select>
+                          <input
+                            id="mobile"
+                            name="mobile"
+                            type="tel"
+                            inputMode="tel"
+                            maxLength="16"
+                            placeholder="Mobile number"
+                            value={form.mobile}
+                            onChange={update}
+                            disabled={busy}
+                            required
+                          />
+                        </div>
               </div>
 
               <div className="field-group">

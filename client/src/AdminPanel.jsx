@@ -1,22 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
+  CameraOff,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Edit3,
   LoaderCircle,
   LogOut,
   RefreshCw,
+  ScanLine,
   Search,
   ShieldCheck,
+  Users,
   X
 } from 'lucide-react';
 import { API_URL } from './api.js';
+import { normalizeMobile } from './mobile.js';
 
 const PAGE_SIZE = 20;
 const EMPTY_DETAILS = {
   fullName: '',
   email: '',
+  countryCode: '+91',
   mobile: '',
   organisation: ''
 };
@@ -38,6 +45,7 @@ async function adminRequest(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.message || 'The request could not be completed.');
     error.status = response.status;
+    error.data = data;
     throw error;
   }
 
@@ -115,6 +123,20 @@ export default function AdminPanel() {
   const [pageError, setPageError] = useState('');
   const [registrations, setRegistrations] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0 });
+  const [registrationTotal, setRegistrationTotal] = useState(0);
+  const [attendanceTotal, setAttendanceTotal] = useState(0);
+  const [attendance, setAttendance] = useState([]);
+  const [attendancePagination, setAttendancePagination] = useState({ page: 1, pages: 1, total: 0 });
+  const [attendancePage, setAttendancePage] = useState(1);
+  const [attendanceSearchInput, setAttendanceSearchInput] = useState('');
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const [activeView, setActiveView] = useState('registrations');
+  const [markingAttendance, setMarkingAttendance] = useState(false);
+  const [registrationIdInput, setRegistrationIdInput] = useState('');
+  const [scanInput, setScanInput] = useState('');
+  const [scannerActive, setScannerActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -127,6 +149,9 @@ export default function AdminPanel() {
   const [editDetails, setEditDetails] = useState(EMPTY_DETAILS);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
+  const videoRef = useRef(null);
+  const scannerControlsRef = useRef(null);
+  const scanLockRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -177,6 +202,59 @@ export default function AdminPanel() {
     return () => { active = false; };
   }, [admin, page, search, emailStatus, qrStatus, refreshKey]);
 
+  useEffect(() => {
+    if (!admin) return undefined;
+    let active = true;
+    adminRequest('/stats')
+      .then(data => {
+        if (active) {
+          setRegistrationTotal(data.stats.total);
+          setAttendanceTotal(data.stats.attendanceTotal);
+        }
+      })
+      .catch(error => {
+        if (active) setPageError(error.message);
+      });
+    return () => { active = false; };
+  }, [admin, refreshKey]);
+
+  useEffect(() => {
+    if (!admin || activeView !== 'attendance') return undefined;
+    let active = true;
+    const params = new URLSearchParams({
+      page: String(attendancePage),
+      limit: String(PAGE_SIZE)
+    });
+    if (attendanceSearch) params.set('search', attendanceSearch);
+
+    setAttendanceLoading(true);
+    adminRequest(`/attendance?${params}`)
+      .then(data => {
+        if (!active) return;
+        setAttendance(data.attendance);
+        setAttendancePagination(data.pagination);
+      })
+      .catch(error => {
+        if (active) setPageError(error.message);
+      })
+      .finally(() => {
+        if (active) setAttendanceLoading(false);
+      });
+    return () => { active = false; };
+  }, [admin, activeView, attendancePage, attendanceSearch, refreshKey]);
+
+  useEffect(() => () => {
+    scannerControlsRef.current?.stop();
+  }, []);
+
+  useEffect(() => {
+    if (activeView !== 'encoder' && scannerControlsRef.current) {
+      scannerControlsRef.current.stop();
+      scannerControlsRef.current = null;
+      setScannerActive(false);
+    }
+  }, [activeView]);
+
   async function login(credentials) {
     await adminRequest('/login', {
       method: 'POST',
@@ -203,6 +281,7 @@ export default function AdminPanel() {
     setEditDetails({
       fullName: registration.fullName || '',
       email: registration.email || '',
+      countryCode: registration.countryCode || '+91',
       mobile: registration.mobile || '',
       organisation: registration.organisation || ''
     });
@@ -212,6 +291,13 @@ export default function AdminPanel() {
   async function saveRegistration(event) {
     event.preventDefault();
     if (!editing || saving) return;
+
+    const mobile = normalizeMobile(editDetails.mobile, editDetails.countryCode);
+    if (!mobile) {
+      setEditError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
     setSaving(true);
     setEditError('');
 
@@ -220,7 +306,7 @@ export default function AdminPanel() {
         `/registrations/${encodeURIComponent(editing.registrationId)}`,
         {
           method: 'PATCH',
-          body: JSON.stringify(editDetails)
+          body: JSON.stringify({ ...editDetails, mobile })
         }
       );
 
@@ -241,6 +327,99 @@ export default function AdminPanel() {
     event.preventDefault();
     setPage(1);
     setSearch(searchInput.trim());
+  }
+
+  function runAttendanceSearch(event) {
+    event.preventDefault();
+    setAttendancePage(1);
+    setAttendanceSearch(attendanceSearchInput.trim());
+  }
+
+  async function submitAttendance(attendeePass) {
+    if (markingAttendance) return;
+    setMarkingAttendance(true);
+
+    try {
+      const data = await adminRequest('/attendance', {
+        method: 'POST',
+        body: JSON.stringify(attendeePass)
+      });
+      setNotice({
+        type: 'success',
+        message: `${data.attendance.registration.fullName} checked in successfully.`
+      });
+      if (attendeePass.registrationId) {
+        setRegistrationIdInput('');
+      } else {
+        setScanInput('');
+      }
+      setRefreshKey(value => value + 1);
+    } catch (error) {
+      setNotice({
+        type: error.status === 409 ? 'warning' : 'error',
+        message: error.message
+      });
+    } finally {
+      setMarkingAttendance(false);
+    }
+  }
+
+  async function startScanner() {
+    const videoElement = videoRef.current;
+    if (!videoElement || scannerActive) return;
+    setCameraError('');
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access on a phone requires an HTTPS page. Open the secure site URL, or use the registration ID or a connected QR scanner below.');
+      return;
+    }
+    setScannerActive(true);
+
+    try {
+      const { BrowserQRCodeReader } = await import('@zxing/browser');
+      if (!videoElement.isConnected) {
+        setScannerActive(false);
+        return;
+      }
+      const reader = new BrowserQRCodeReader();
+      const controls = await reader.decodeFromVideoDevice(
+        undefined,
+        videoElement,
+        (result, _error, activeControls) => {
+          if (!result || scanLockRef.current) return;
+          scanLockRef.current = true;
+          activeControls.stop();
+          scannerControlsRef.current = null;
+          setScannerActive(false);
+          submitAttendance(result.getText()).finally(() => {
+            scanLockRef.current = false;
+          });
+        }
+      );
+      if (!videoElement.isConnected) {
+        controls.stop();
+        setScannerActive(false);
+        return;
+      }
+      scannerControlsRef.current = controls;
+    } catch (error) {
+      setScannerActive(false);
+      const messages = {
+        NotAllowedError: 'Camera permission is blocked. Allow camera access for this site in your browser settings, then try again.',
+        NotFoundError: 'No camera was found on this device.',
+        NotReadableError: 'The camera is in use by another app. Close it and try again.'
+      };
+      setCameraError(
+        messages[error.name] ||
+        error.message ||
+        'Camera could not be started. Check camera permissions and use HTTPS.'
+      );
+    }
+  }
+
+  function stopScanner() {
+    scannerControlsRef.current?.stop();
+    scannerControlsRef.current = null;
+    setScannerActive(false);
   }
 
   if (checkingSession) {
@@ -289,12 +468,20 @@ export default function AdminPanel() {
         <section className="admin-heading">
           <div>
             <span className="admin-eyebrow">EVENT MANAGEMENT</span>
-            <h1>Registrations</h1>
-            <p>Search, review, and update attendee details.</p>
+            <h1>Attendee dashboard</h1>
+            <p>Manage registrations and record event check-ins.</p>
           </div>
-          <div className="admin-total">
-            <strong>{pagination.total}</strong>
-            <span>total registrations</span>
+          <div className="admin-summary-cards">
+            <div className="admin-total">
+              <Users size={17} />
+              <strong>{registrationTotal}</strong>
+              <span>total registrations</span>
+            </div>
+            <div className="admin-total attendance-total">
+              <ClipboardCheck size={17} />
+              <strong>{attendanceTotal}</strong>
+              <span>marked attendance</span>
+            </div>
           </div>
         </section>
 
@@ -308,7 +495,31 @@ export default function AdminPanel() {
         )}
         {pageError && <div className="admin-alert error" role="alert">{pageError}</div>}
 
-        <section className="admin-list-panel" aria-label="Registration list">
+        <nav className="admin-tabs" aria-label="Admin sections">
+          <button
+            type="button"
+            className={activeView === 'registrations' ? 'active' : ''}
+            onClick={() => setActiveView('registrations')}
+          >
+            <Users size={16} /> Registrations <span>{registrationTotal}</span>
+          </button>
+          <button
+            type="button"
+            className={activeView === 'attendance' ? 'active' : ''}
+            onClick={() => setActiveView('attendance')}
+          >
+            <ClipboardCheck size={16} /> Attendance <span>{attendanceTotal}</span>
+          </button>
+          <button
+            type="button"
+            className={activeView === 'encoder' ? 'active' : ''}
+            onClick={() => setActiveView('encoder')}
+          >
+            <ScanLine size={16} /> Check-in encoder
+          </button>
+        </nav>
+
+        {activeView === 'registrations' && <section className="admin-list-panel" aria-label="Registration list">
           <div className="admin-list-toolbar">
             <form className="admin-search-form" onSubmit={runSearch}>
               <label className="admin-search-input">
@@ -364,35 +575,81 @@ export default function AdminPanel() {
           ) : registrations.length === 0 ? (
             <div className="admin-empty">No registrations match these filters.</div>
           ) : (
-            <div className="admin-registration-list">
-              {registrations.map(registration => (
-                <article className="admin-registration-card" key={registration.registrationId}>
-                  <div className="admin-registration-card-heading">
-                    <div>
-                      <span className="admin-card-label">REGISTRATION ID</span>
-                      <strong>{registration.registrationId}</strong>
-                    </div>
-                    <button
-                      type="button"
-                      className="admin-edit-button"
-                      onClick={() => startEditing(registration)}
-                    >
-                      <Edit3 size={16} /> Edit details
-                    </button>
-                  </div>
-                  <div className="admin-registration-details">
-                    <div><span>Name</span><strong>{registration.fullName}</strong></div>
-                    <div><span>Email</span><strong className="admin-break-word">{registration.email}</strong></div>
-                    <div><span>Mobile</span><strong>{registration.mobile}</strong></div>
-                    <div><span>Company / organisation</span><strong>{registration.organisation || '—'}</strong></div>
-                    <div><span>Registered</span><strong>{new Date(registration.registeredAt).toLocaleString()}</strong></div>
-                  </div>
-                  <div className="admin-registration-statuses">
-                    <span>Email <StatusBadge kind="email" value={registration.emailStatus} /></span>
-                    <span>QR <StatusBadge kind="qr" value={registration.qrStatus} /></span>
-                  </div>
-                </article>
-              ))}
+            <div className="admin-registration-list-view">
+              <div className="admin-table-scroll">
+                <table className="admin-data-table">
+                  <thead>
+                    <tr>
+                      <th>Registration ID</th>
+                      <th>Attendee</th>
+                      <th>Email</th>
+                      <th>Mobile</th>
+                      <th>Organisation</th>
+                      <th>Registered</th>
+                      <th>Status</th>
+                      <th aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {registrations.map(registration => (
+                      <tr key={registration.registrationId}>
+                        <td data-label="Registration ID" className="admin-table-id">{registration.registrationId}</td>
+                        <td data-label="Attendee" className="admin-table-name">{registration.fullName}</td>
+                        <td data-label="Email" className="admin-table-email">{registration.email}</td>
+                        <td data-label="Mobile" className="admin-table-mobile">{registration.countryCode || '+91'} {registration.mobile}</td>
+                        <td data-label="Organisation">{registration.organisation || '—'}</td>
+                        <td data-label="Registered">{new Date(registration.registeredAt).toLocaleDateString()}</td>
+                        <td data-label="Status" className="admin-table-statuses">
+                          <StatusBadge kind="email" value={registration.emailStatus} />
+                          <StatusBadge kind="qr" value={registration.qrStatus} />
+                        </td>
+                        <td data-label="Actions">
+                          <button
+                            type="button"
+                            className="admin-edit-button"
+                            onClick={() => startEditing(registration)}
+                            aria-label={`Edit ${registration.fullName}`}
+                          >
+                            <Edit3 size={15} /> Edit
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="admin-registration-mobile-list">
+                {registrations.map(registration => (
+                  <article className="admin-attendee-card" key={registration.registrationId}>
+                    <header className="admin-attendee-card-header">
+                      <div>
+                        <span>Attendee</span>
+                        <h3>{registration.fullName}</h3>
+                      </div>
+                      <button
+                        type="button"
+                        className="admin-edit-button"
+                        onClick={() => startEditing(registration)}
+                        aria-label={`Edit ${registration.fullName}`}
+                      >
+                        <Edit3 size={15} /> Edit
+                      </button>
+                    </header>
+                    <div className="admin-attendee-card-id">{registration.registrationId}</div>
+                    <dl className="admin-attendee-details">
+                      <div><dt>Email</dt><dd>{registration.email}</dd></div>
+                      <div><dt>Mobile</dt><dd>{registration.countryCode || '+91'} {registration.mobile}</dd></div>
+                      <div><dt>Organisation</dt><dd>{registration.organisation || 'Not provided'}</dd></div>
+                      <div><dt>Registered</dt><dd>{new Date(registration.registeredAt).toLocaleDateString()}</dd></div>
+                    </dl>
+                    <footer className="admin-attendee-card-status">
+                      <StatusBadge kind="email" value={registration.emailStatus} />
+                      <StatusBadge kind="qr" value={registration.qrStatus} />
+                    </footer>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
 
@@ -421,7 +678,169 @@ export default function AdminPanel() {
               </button>
             </div>
           </div>
-        </section>
+        </section>}
+
+        {activeView === 'attendance' && <section className="admin-list-panel" aria-label="Attendance list">
+          <div className="admin-list-toolbar">
+            <form className="admin-search-form" onSubmit={runAttendanceSearch}>
+              <label className="admin-search-input">
+                <Search size={18} />
+                <input
+                  value={attendanceSearchInput}
+                  onChange={event => setAttendanceSearchInput(event.target.value)}
+                  placeholder="Search attendee, email or registration ID"
+                  aria-label="Search attendance"
+                />
+              </label>
+              <button className="admin-primary-button compact" type="submit">Search</button>
+            </form>
+            <button
+              className="admin-icon-button"
+              type="button"
+              title="Refresh attendance"
+              aria-label="Refresh attendance"
+              onClick={() => setRefreshKey(value => value + 1)}
+            >
+              <RefreshCw size={17} />
+            </button>
+          </div>
+          {attendanceLoading ? (
+            <div className="admin-empty"><LoaderCircle className="spin" size={23} /> Loading attendance...</div>
+          ) : attendance.length === 0 ? (
+            <div className="admin-empty">No attendance records match this search.</div>
+          ) : (
+            <div className="admin-table-scroll">
+              <table className="admin-data-table attendance-table">
+                <thead>
+                  <tr>
+                    <th>Attendee</th>
+                    <th>Registration ID</th>
+                    <th>Email</th>
+                    <th>Organisation</th>
+                    <th>Entry time</th>
+                    <th>Scanned by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attendance.map(record => (
+                    <tr key={record._id}>
+                      <td className="admin-table-name">{record.registration?.fullName || 'Registration unavailable'}</td>
+                      <td className="admin-table-id">{record.registrationId}</td>
+                      <td className="admin-table-email">{record.registration?.email || '—'}</td>
+                      <td>{record.registration?.organisation || '—'}</td>
+                      <td>{new Date(record.markedAt).toLocaleString()}</td>
+                      <td>{record.scannedBy}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="admin-pagination">
+            <span>
+              Showing {attendancePagination.total === 0 ? 0 : ((attendancePage - 1) * PAGE_SIZE) + 1}
+              –{Math.min(attendancePage * PAGE_SIZE, attendancePagination.total)} of {attendancePagination.total}
+            </span>
+            <div>
+              <button
+                className="admin-secondary-button"
+                type="button"
+                disabled={attendancePage <= 1 || attendanceLoading}
+                onClick={() => setAttendancePage(value => Math.max(1, value - 1))}
+              >
+                <ChevronLeft size={17} /> Previous
+              </button>
+              <span>Page {attendancePage} of {Math.max(attendancePagination.pages, 1)}</span>
+              <button
+                className="admin-secondary-button"
+                type="button"
+                disabled={attendancePage >= attendancePagination.pages || attendanceLoading}
+                onClick={() => setAttendancePage(value => value + 1)}
+              >
+                Next <ChevronRight size={17} />
+              </button>
+            </div>
+          </div>
+        </section>}
+
+        {activeView === 'encoder' && <section className="admin-encoder-panel">
+          <div className="admin-encoder-copy">
+            <span className="admin-eyebrow">ATTENDEE CHECK-IN</span>
+            <h2>Scan a UTSAV pass</h2>
+            <p>Scan a pass with your camera or enter the attendee’s registration ID. A pass can only be checked in once.</p>
+            <div className="admin-encoder-actions">
+              {!scannerActive ? (
+                <button className="admin-primary-button" type="button" onClick={startScanner} disabled={markingAttendance}>
+                  <Camera size={17} /> Open camera
+                </button>
+              ) : (
+                <button className="admin-secondary-button" type="button" onClick={stopScanner}>
+                  <CameraOff size={17} /> Stop camera
+                </button>
+              )}
+              {markingAttendance && <span className="admin-scan-progress"><LoaderCircle className="spin" size={17} /> Recording entry...</span>}
+            </div>
+            <p className="admin-camera-help">
+              {window.isSecureContext
+                ? 'Allow camera permission when your browser asks.'
+                : 'Phone camera access requires HTTPS. Use the secure site URL, or check in by registration ID below.'}
+            </p>
+            {cameraError && <div className="admin-alert error" role="alert">{cameraError}</div>}
+          </div>
+          <div className={`admin-camera-frame${scannerActive ? ' active' : ''}`}>
+            <video ref={videoRef} className="admin-camera-preview" autoPlay playsInline muted />
+            {!scannerActive && <div className="admin-camera-placeholder"><ScanLine size={38} /><span>Camera preview appears here</span></div>}
+            {scannerActive && <span className="admin-camera-hint">Point the camera at the attendee’s QR pass</span>}
+          </div>
+          <div className="admin-encoder-tools">
+            <form
+              className="admin-manual-scan"
+              onSubmit={event => {
+                event.preventDefault();
+                submitAttendance({ qrData: scanInput.trim() });
+              }}
+            >
+              <label htmlFor="scan-input">Use a connected QR scanner</label>
+              <div>
+                <input
+                  id="scan-input"
+                  value={scanInput}
+                  onChange={event => setScanInput(event.target.value)}
+                  placeholder="Scan or paste QR pass value"
+                  disabled={markingAttendance}
+                  required
+                />
+                <button className="admin-secondary-button" type="submit" disabled={markingAttendance || !scanInput.trim()}>
+                  <ScanLine size={16} /> Check in
+                </button>
+              </div>
+            </form>
+            <form
+              className="admin-manual-scan"
+              onSubmit={event => {
+                event.preventDefault();
+                submitAttendance({ registrationId: registrationIdInput.trim() });
+              }}
+            >
+              <label htmlFor="registration-id-input">Enter registration ID instead</label>
+              <div>
+                <input
+                  id="registration-id-input"
+                  value={registrationIdInput}
+                  onChange={event => setRegistrationIdInput(event.target.value)}
+                  placeholder="UTSAV-27-000001"
+                  autoCapitalize="characters"
+                  disabled={markingAttendance}
+                  required
+                />
+                <button className="admin-secondary-button" type="submit" disabled={markingAttendance || !registrationIdInput.trim()}>
+                  <ClipboardCheck size={16} /> Check in
+                </button>
+              </div>
+            </form>
+          </div>
+          <p className="admin-encoder-footnote">Every check-in records the attendee, entry time, and signed-in admin: <strong>{admin.username}</strong>.</p>
+        </section>}
       </div>
 
       {editing && (
@@ -474,13 +893,29 @@ export default function AdminPanel() {
                 </p>
               )}
               <label>
-                Mobile number
-                <input
-                  type="tel"
-                  value={editDetails.mobile}
-                  onChange={event => setEditDetails({ ...editDetails, mobile: event.target.value })}
-                  required
-                />
+                Region code
+                <div className="mobile-field-row">
+                  <select
+                    value={editDetails.countryCode}
+                    onChange={event => setEditDetails({ ...editDetails, countryCode: event.target.value })}
+                    aria-label="Region code"
+                  >
+                    <option value="+91">+91 India</option>
+                    <option value="+1">+1 US / Canada</option>
+                    <option value="+44">+44 United Kingdom</option>
+                    <option value="+971">+971 UAE</option>
+                    <option value="+65">+65 Singapore</option>
+                    <option value="+61">+61 Australia</option>
+                  </select>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    maxLength="16"
+                    value={editDetails.mobile}
+                    onChange={event => setEditDetails({ ...editDetails, mobile: event.target.value })}
+                    required
+                  />
+                </div>
               </label>
               <label>
                 Company / organisation

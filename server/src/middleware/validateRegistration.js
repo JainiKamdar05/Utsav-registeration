@@ -1,11 +1,26 @@
 import { z } from 'zod';
+import { normalizeMobile } from '../utils/mobile.js';
 
 const schema = z.object({
   fullName: z.string().trim().min(2, 'Please enter your full name.').max(80),
   email: z.string().trim().email('Please enter a valid email address.').max(254).transform((v) => v.toLowerCase()),
-  mobile: z.string().trim().regex(/^\+?[0-9\s()-]{8,16}$/, 'Please enter a valid mobile number (8–16 digits).').transform((v) => v.replace(/[\s()-]/g, '')),
+  countryCode: z.enum(['+91', '+1', '+44', '+971', '+65', '+61'], {
+    message: 'Please select a valid region code.'
+  }).default('+91'),
+  mobile: z.string().trim(),
   organisation: z.string().trim().max(120).optional().default('')
-}).strict();
+}).strict().superRefine((data, ctx) => {
+  if (!normalizeMobile(data.mobile, data.countryCode)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['mobile'],
+      message: 'Please enter a valid mobile number for the selected region.'
+    });
+  }
+}).transform((data) => ({
+  ...data,
+  mobile: normalizeMobile(data.mobile, data.countryCode)
+}));
 
 export function validateRegistration(req, res, next) {
   const result = schema.safeParse(req.body);
