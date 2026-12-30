@@ -33,11 +33,7 @@ export function normalizeScannerName(value, fallback = 'mobile-encoder') {
   return cleaned || fallback;
 }
 
-export async function recordAttendance({
-  qrData: rawQrData,
-  registrationId: rawRegistrationId,
-  scannedBy
-}) {
+async function resolveRegistration({ qrData: rawQrData, registrationId: rawRegistrationId }) {
   const qrData = typeof rawQrData === 'string' ? rawQrData.trim() : '';
   const registrationId = typeof rawRegistrationId === 'string'
     ? rawRegistrationId.trim().toUpperCase()
@@ -45,9 +41,11 @@ export async function recordAttendance({
 
   if (Boolean(qrData) === Boolean(registrationId)) {
     return {
-      status: 400,
-      body: {
-        message: 'Provide either an attendee QR pass or a registration ID.'
+      error: {
+        status: 400,
+        body: {
+          message: 'Provide either an attendee QR pass or a registration ID.'
+        }
       }
     };
   }
@@ -56,8 +54,10 @@ export async function recordAttendance({
   if (registrationId) {
     if (!/^UTSAV-27-\d{6,}$/.test(registrationId)) {
       return {
-        status: 400,
-        body: { message: 'Enter a valid UTSAV registration ID (e.g. UTSAV-27-000001).' }
+        error: {
+          status: 400,
+          body: { message: 'Enter a valid UTSAV registration ID (e.g. UTSAV-27-000001).' }
+        }
       };
     }
     registration = await Registration.findOne({ registrationId })
@@ -66,8 +66,10 @@ export async function recordAttendance({
     const qrToken = qrTokenFromScan(qrData);
     if (!qrToken) {
       return {
-        status: 400,
-        body: { message: 'Scan a valid UTSAV attendee QR pass.' }
+        error: {
+          status: 400,
+          body: { message: 'Scan a valid UTSAV attendee QR pass.' }
+        }
       };
     }
     registration = await Registration.findOne({ qrToken })
@@ -76,18 +78,66 @@ export async function recordAttendance({
 
   if (!registration) {
     return {
-      status: 404,
-      body: { message: 'No registration was found for these attendee details.' }
+      error: {
+        status: 404,
+        body: { message: 'No registration was found for these attendee details.' }
+      }
     };
   }
 
   if (qrData && registration.qrStatus !== 'generated') {
     return {
-      status: 404,
-      body: { message: 'No valid registration was found for this QR pass.' }
+      error: {
+        status: 404,
+        body: { message: 'No valid registration was found for this QR pass.' }
+      }
     };
   }
 
+  return { registration, qrData, registrationId };
+}
+
+export async function lookupAttendance({ qrData, registrationId }) {
+  const resolved = await resolveRegistration({ qrData, registrationId });
+  if (resolved.error) return resolved.error;
+
+  const { registration } = resolved;
+  const existing = await Attendance.findOne({
+    registration: registration._id
+  }).lean();
+
+  return {
+    status: 200,
+    body: {
+      registration: {
+        registrationId: registration.registrationId,
+        fullName: registration.fullName,
+        organisation: registration.organisation || ''
+      },
+      alreadyCheckedIn: Boolean(existing),
+      existingAttendance: existing
+        ? {
+            registrationId: existing.registrationId,
+            markedAt: existing.markedAt,
+            scannedBy: existing.scannedBy
+          }
+        : null
+    }
+  };
+}
+
+export async function recordAttendance({
+  qrData: rawQrData,
+  registrationId: rawRegistrationId,
+  scannedBy
+}) {
+  const resolved = await resolveRegistration({
+    qrData: rawQrData,
+    registrationId: rawRegistrationId
+  });
+  if (resolved.error) return resolved.error;
+
+  const { registration } = resolved;
   const operator = normalizeScannerName(scannedBy);
 
   let attendance;

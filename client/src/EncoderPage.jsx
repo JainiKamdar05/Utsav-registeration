@@ -33,6 +33,8 @@ export default function EncoderPage() {
   const [scannerActive, setScannerActive] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [pendingCheckIn, setPendingCheckIn] = useState(null);
   const [marking, setMarking] = useState(false);
   const [result, setResult] = useState(null);
   const [recentScans, setRecentScans] = useState([]);
@@ -98,8 +100,75 @@ export default function EncoderPage() {
     fetchStats();
   }, [fetchStats]);
 
-  const submitAttendance = useCallback(async (payload) => {
+  const lookupAttendee = useCallback(async (payload) => {
     if (scanLockRef.current) return;
+    scanLockRef.current = true;
+    setLookingUp(true);
+    setPendingCheckIn(null);
+    setResult(null);
+
+    try {
+      const response = await fetch(`${API_URL}/api/attendance/lookup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await readApiResponse(response);
+
+      if (!response.ok) {
+        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+        setResult({
+          type: 'error',
+          title: 'Pass not found',
+          message: data.message || 'Could not find a registration for this pass.'
+        });
+        return;
+      }
+
+      if (data.alreadyCheckedIn) {
+        if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+        const attendee = data.registration || {};
+        const existing = data.existingAttendance || {};
+        const markedAtText = existing.markedAt
+          ? new Date(existing.markedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+          : '';
+        setResult({
+          type: 'warning',
+          title: 'Already checked in',
+          message: `${attendee.fullName} (${attendee.registrationId}) was already checked in${markedAtText ? ` at ${markedAtText}` : ''}${existing.scannedBy ? ` by ${existing.scannedBy}` : ''}.`,
+          attendeeName: attendee.fullName,
+          registrationId: attendee.registrationId,
+          organisation: attendee.organisation,
+          markedAt: existing.markedAt,
+          scannedBy: existing.scannedBy
+        });
+        if (payload.registrationId) setRegistrationIdInput('');
+        if (payload.qrData) setQrInput('');
+        return;
+      }
+
+      if (navigator.vibrate) navigator.vibrate(50);
+      setPendingCheckIn({
+        payload,
+        registration: data.registration
+      });
+    } catch (error) {
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      setResult({
+        type: 'error',
+        title: 'Connection error',
+        message: formatFetchError(error)
+      });
+    } finally {
+      setLookingUp(false);
+      scanLockRef.current = false;
+    }
+  }, []);
+
+  const confirmAttendance = useCallback(async () => {
+    if (!pendingCheckIn || scanLockRef.current) return;
+    const { payload } = pendingCheckIn;
     scanLockRef.current = true;
     setMarking(true);
     setResult(null);
@@ -116,10 +185,11 @@ export default function EncoderPage() {
 
       if (response.ok) {
         if (navigator.vibrate) navigator.vibrate(100);
-        const attendee = data.attendance?.registration || {};
+        const attendee = data.attendance?.registration || pendingCheckIn.registration || {};
+        setPendingCheckIn(null);
         setResult({
           type: 'success',
-          title: 'Checked in!',
+          title: 'Attendance confirmed!',
           message: data.message,
           attendeeName: attendee.fullName,
           registrationId: data.attendance?.registrationId || attendee.registrationId,
@@ -144,7 +214,8 @@ export default function EncoderPage() {
 
       if (response.status === 409) {
         if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
-        const attendee = data.attendance?.registration || {};
+        const attendee = data.attendance?.registration || pendingCheckIn.registration || {};
+        setPendingCheckIn(null);
         setResult({
           type: 'warning',
           title: 'Already checked in',
@@ -177,13 +248,14 @@ export default function EncoderPage() {
       setMarking(false);
       scanLockRef.current = false;
     }
-  }, [fetchStats]);
+  }, [fetchStats, pendingCheckIn]);
 
   const startScanner = useCallback(async () => {
     const videoElement = videoRef.current;
     if (!videoElement || scannerActive || cameraStarting) return;
 
     setCameraError('');
+    setPendingCheckIn(null);
     setResult(null);
 
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -216,7 +288,7 @@ export default function EncoderPage() {
         }
         scannerControlsRef.current = null;
         setScannerActive(false);
-        submitAttendance({ qrData: decodeResult.getText() });
+        lookupAttendee({ qrData: decodeResult.getText() });
       };
 
       let controls;
@@ -267,20 +339,25 @@ export default function EncoderPage() {
     } finally {
       setCameraStarting(false);
     }
-  }, [cameraStarting, scannerActive, submitAttendance]);
+  }, [cameraStarting, lookupAttendee, scannerActive]);
+
+  const cancelPendingCheckIn = () => {
+    setPendingCheckIn(null);
+    setResult(null);
+  };
 
   const handleManualIdSubmit = (event) => {
     event.preventDefault();
     const cleaned = registrationIdInput.trim();
-    if (!cleaned || marking) return;
-    submitAttendance({ registrationId: cleaned });
+    if (!cleaned || marking || lookingUp) return;
+    lookupAttendee({ registrationId: cleaned });
   };
 
   const handleQrInputSubmit = (event) => {
     event.preventDefault();
     const cleaned = qrInput.trim();
-    if (!cleaned || marking) return;
-    submitAttendance({ qrData: cleaned });
+    if (!cleaned || marking || lookingUp) return;
+    lookupAttendee({ qrData: cleaned });
   };
 
   return (
@@ -383,7 +460,7 @@ export default function EncoderPage() {
                 type="button"
                 className="encoder-primary-btn"
                 onClick={startScanner}
-                disabled={cameraStarting || marking}
+                disabled={cameraStarting || marking || lookingUp}
               >
                 {cameraStarting ? (
                   <>
@@ -406,10 +483,51 @@ export default function EncoderPage() {
             )}
           </div>
 
-          {marking && (
+          {(lookingUp || marking) && (
             <div className="encoder-marking" role="status">
               <LoaderCircle className="spin" size={18} />
-              Recording attendance...
+              {lookingUp ? 'Verifying QR pass...' : 'Confirming attendance...'}
+            </div>
+          )}
+
+          {pendingCheckIn && (
+            <div className="encoder-result pending" role="region" aria-label="Confirm attendee attendance">
+              <CheckCircle2 size={24} />
+              <div className="encoder-result-body">
+                <strong>QR pass verified — confirm check-in</strong>
+                <div className="encoder-attendee-name">{pendingCheckIn.registration.fullName}</div>
+                <div className="encoder-attendee-id">{pendingCheckIn.registration.registrationId}</div>
+                {pendingCheckIn.registration.organisation && (
+                  <div className="encoder-attendee-meta">{pendingCheckIn.registration.organisation}</div>
+                )}
+                <p>Tap below to mark this attendee’s attendance in the database.</p>
+                <div className="encoder-confirm-actions">
+                  <button
+                    type="button"
+                    className="encoder-confirm-btn"
+                    onClick={confirmAttendance}
+                    disabled={marking}
+                  >
+                    {marking ? (
+                      <>
+                        <LoaderCircle className="spin" size={18} /> Confirming...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={18} /> Confirm attendance
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="encoder-cancel-btn"
+                    onClick={cancelPendingCheckIn}
+                    disabled={marking}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -473,15 +591,15 @@ export default function EncoderPage() {
                 enterKeyHint="go"
                 value={registrationIdInput}
                 onChange={(event) => setRegistrationIdInput(event.target.value)}
-                disabled={marking}
+                disabled={marking || lookingUp}
                 required
               />
               <button
                 type="submit"
                 className="encoder-secondary-btn"
-                disabled={marking || !registrationIdInput.trim()}
+                disabled={marking || lookingUp || !registrationIdInput.trim()}
               >
-                Check in
+                Look up
               </button>
             </div>
           </form>
@@ -499,15 +617,15 @@ export default function EncoderPage() {
                 enterKeyHint="go"
                 value={qrInput}
                 onChange={(event) => setQrInput(event.target.value)}
-                disabled={marking}
+                disabled={marking || lookingUp}
                 required
               />
               <button
                 type="submit"
                 className="encoder-secondary-btn"
-                disabled={marking || !qrInput.trim()}
+                disabled={marking || lookingUp || !qrInput.trim()}
               >
-                Check in
+                Look up
               </button>
             </div>
           </form>

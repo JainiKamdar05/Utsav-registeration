@@ -3351,6 +3351,54 @@
   border-color: #b7e4c5;
 }
 
+.encoder-result.pending {
+  color: #4f1d56;
+  background: #faf2fa;
+  border-color: #d9b6df;
+}
+
+.encoder-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.encoder-confirm-btn,
+.encoder-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.encoder-confirm-btn {
+  flex: 1 1 180px;
+  border: none;
+  color: #fff;
+  background: linear-gradient(135deg, #1f7a44, #2b9c5a);
+  box-shadow: 0 8px 20px #1f7a4433;
+}
+
+.encoder-cancel-btn {
+  border: 1px solid #d5bdd9;
+  color: #57205f;
+  background: #fff;
+}
+
+.encoder-confirm-btn:disabled,
+.encoder-cancel-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .encoder-result.warning {
   color: #7c4d09;
   background: #fff8e6;

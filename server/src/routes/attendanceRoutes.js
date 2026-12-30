@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import Registration from '../models/Registration.js';
 import Attendance from '../models/Attendance.js';
-import { recordAttendance } from '../services/attendanceService.js';
+import { lookupAttendance, recordAttendance } from '../services/attendanceService.js';
 
 const router = Router();
 
@@ -14,6 +14,20 @@ router.get('/stats', async (_req, res, next) => {
 
     res.set('Cache-Control', 'no-store');
     res.json({ registrationTotal, attendanceTotal });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/lookup', async (req, res, next) => {
+  try {
+    const result = await lookupAttendance({
+      qrData: req.body?.qrData,
+      registrationId: req.body?.registrationId
+    });
+
+    res.set('Cache-Control', 'no-store');
+    res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }
