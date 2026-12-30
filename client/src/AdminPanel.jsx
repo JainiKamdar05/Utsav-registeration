@@ -258,6 +258,39 @@ export default function AdminPanel() {
     return () => { active = false; };
   }, [admin, activeView, attendancePage, attendanceSearch, refreshKey]);
 
+  // Keep attendance counts and the attendance list synced with scans from /encoder.
+  useEffect(() => {
+    if (!admin || editing) return undefined;
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) return;
+      adminRequest('/stats')
+        .then(data => {
+          setRegistrationTotal(data.stats.total);
+          setAttendanceTotal(data.stats.attendanceTotal);
+        })
+        .catch(error => {
+          if (error.status === 401) setAdmin(null);
+        });
+
+      if (activeView === 'attendance') {
+        const params = new URLSearchParams({
+          page: String(attendancePage),
+          limit: String(PAGE_SIZE)
+        });
+        if (attendanceSearch) params.set('search', attendanceSearch);
+        adminRequest(`/attendance?${params}`)
+          .then(data => {
+            setAttendance(data.attendance);
+            setAttendancePagination(data.pagination);
+          })
+          .catch(error => {
+            if (error.status === 401) setAdmin(null);
+          });
+      }
+    }, 10000);
+    return () => window.clearInterval(intervalId);
+  }, [admin, editing, activeView, attendancePage, attendanceSearch]);
+
   async function login(credentials) {
     await adminRequest('/login', {
       method: 'POST',

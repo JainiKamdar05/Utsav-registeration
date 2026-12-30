@@ -463,11 +463,20 @@ export async function retryFailedEmails(req, res, next) {
 
 export async function exportRegistrations(req, res, next) {
   try {
-    const records = await Registration.find()
-      .select('-qrToken -requestKey')
-      .sort({ registeredAt: -1 })
-      .limit(10000)
-      .lean();
+    const [records, attendanceRecords] = await Promise.all([
+      Registration.find()
+        .select('-qrToken -requestKey')
+        .sort({ registeredAt: -1 })
+        .limit(10000)
+        .lean(),
+      Attendance.find()
+        .select('registrationId markedAt scannedBy')
+        .lean()
+    ]);
+
+    const attendanceByRegId = new Map(
+      attendanceRecords.map(entry => [entry.registrationId, entry])
+    );
 
     const columns = [
       'registrationId',
@@ -479,6 +488,9 @@ export async function exportRegistrations(req, res, next) {
       'qrStatus',
       'emailStatus',
       'emailAttempts',
+      'attendanceStatus',
+      'checkedInAt',
+      'scannedBy',
       'registeredAt'
     ];
 
@@ -487,9 +499,16 @@ export async function exportRegistrations(req, res, next) {
 
     const csv = [
       columns.join(','),
-      ...records.map(record =>
-        columns.map(key => cell(record[key])).join(',')
-      )
+      ...records.map(record => {
+        const entry = attendanceByRegId.get(record.registrationId);
+        const row = {
+          ...record,
+          attendanceStatus: entry ? 'checked_in' : 'not_checked_in',
+          checkedInAt: entry ? new Date(entry.markedAt).toISOString() : '',
+          scannedBy: entry ? entry.scannedBy : ''
+        };
+        return columns.map(key => cell(row[key])).join(',');
+      })
     ].join('\r\n');
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

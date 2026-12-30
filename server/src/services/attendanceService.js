@@ -6,6 +6,11 @@ export function qrTokenFromScan(value) {
   const scannedValue = value.trim();
   if (/^[a-f\d]{64}$/i.test(scannedValue)) return scannedValue;
 
+  const barePathMatch = scannedValue.match(
+    /\/api\/registrations\/verify\/([a-f\d]{64})\/?(?:[?#].*)?$/i
+  );
+  if (barePathMatch) return barePathMatch[1];
+
   let scannedUrl;
   try {
     scannedUrl = new URL(scannedValue);

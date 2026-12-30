@@ -3208,18 +3208,22 @@
 }
 
 .encoder-camera-video {
-  display: none;
-}
-
-.encoder-camera-frame.active .encoder-camera-video {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.encoder-camera-frame.active .encoder-camera-video {
+  opacity: 1;
 }
 
 .encoder-scan-reticle {
   position: absolute;
+  z-index: 2;
   width: min(62%, 220px);
   aspect-ratio: 1;
   border: 3px solid #ffffffcc;
@@ -3229,6 +3233,8 @@
 }
 
 .encoder-camera-placeholder {
+  position: relative;
+  z-index: 1;
   display: grid;
   justify-items: center;
   gap: 10px;
@@ -3241,6 +3247,7 @@
 
 .encoder-camera-hint {
   position: absolute;
+  z-index: 2;
   right: 12px;
   bottom: 12px;
   left: 12px;

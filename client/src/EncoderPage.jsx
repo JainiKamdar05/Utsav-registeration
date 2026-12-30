@@ -196,6 +196,8 @@ export default function EncoderPage() {
     setCameraStarting(true);
 
     try {
+      videoElement.muted = true;
+      videoElement.setAttribute('playsinline', 'true');
       const { BrowserQRCodeReader } = await import('@zxing/browser');
       if (!videoElement.isConnected) {
         setCameraStarting(false);
@@ -203,8 +205,10 @@ export default function EncoderPage() {
       }
 
       const reader = new BrowserQRCodeReader();
+      let decoded = false;
       const onDecode = (decodeResult, _error, activeControls) => {
-        if (!decodeResult || scanLockRef.current) return;
+        if (!decodeResult || decoded || scanLockRef.current) return;
+        decoded = true;
         try {
           activeControls.stop();
         } catch {
@@ -235,8 +239,12 @@ export default function EncoderPage() {
         controls = await reader.decodeFromVideoDevice(undefined, videoElement, onDecode);
       }
 
-      if (!videoElement.isConnected) {
-        controls.stop();
+      if (!videoElement.isConnected || decoded) {
+        try {
+          controls.stop();
+        } catch {
+          // Ignore stop errors.
+        }
         setCameraStarting(false);
         return;
       }
