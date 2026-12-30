@@ -100,6 +100,9 @@ function LoginPage({ onLogin }) {
             Username
             <input
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={credentials.username}
               onChange={event => setCredentials({ ...credentials, username: event.target.value })}
               required

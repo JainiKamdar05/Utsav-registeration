@@ -87,11 +87,12 @@ app.use('/api/registrations', rateLimit({
 
 app.use('/api/admin/login', rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 15,
+  skipSuccessfulRequests: true,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: {
-    message: 'Too many admin login attempts. Please wait before trying again.'
+    message: 'Too many failed admin login attempts. Please wait a few minutes before trying again.'
   }
 }));
 

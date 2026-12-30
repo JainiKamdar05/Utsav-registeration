@@ -31,7 +31,7 @@ export async function adminLogin(req, res) {
   }
 
   if (
-    !equalSecret(username, process.env.ADMIN_USERNAME) ||
+    !equalSecret(String(username || '').trim(), String(process.env.ADMIN_USERNAME).trim()) ||
     !equalSecret(password, process.env.ADMIN_PASSWORD)
   ) {
     return res.status(401).json({ message: 'Incorrect username or password.' });
