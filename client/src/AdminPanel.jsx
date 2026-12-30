@@ -16,7 +16,7 @@ import {
   Users,
   X
 } from 'lucide-react';
-import { API_URL } from './api.js';
+import { API_URL, readApiResponse } from './api.js';
 import { normalizeMobile } from './mobile.js';
 
 const PAGE_SIZE = 20;
@@ -37,10 +37,15 @@ async function adminRequest(path, options = {}) {
       ...options.headers
     }
   });
-  const contentType = response.headers.get('content-type') || '';
-  const data = contentType.includes('application/json')
-    ? await response.json()
-    : null;
+  let data;
+  try {
+    data = await readApiResponse(response);
+  } catch (responseError) {
+    const error = new Error(responseError.message);
+    error.status = response.status;
+    error.data = null;
+    throw error;
+  }
 
   if (!response.ok) {
     const error = new Error(data?.message || 'The request could not be completed.');
